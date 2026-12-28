@@ -1,49 +1,73 @@
 # ApplyTrack
 
-A full-stack job application tracking platform designed
-to help job seekers organize and manage their job search.
+A full-stack job application tracking platform designed to
+help job seekers organize and manage their job search.
 
-## Current Features
+## Implemented Features
 
-- FastAPI backend
-- REST API endpoints
-- Backend health monitoring
-- Automatic Swagger API documentation
-
-## Planned Features
-
-- User registration and authentication
-- Job application management
-- Application status tracking
-- Interview scheduling
-- Interactive analytics dashboard
-- AI-powered resume analysis
+- REST API built using FastAPI
+- PostgreSQL database integration
+- SQLAlchemy ORM and relational database models
+- User registration with input validation
+- Secure password hashing using Argon2
+- JWT-based login authentication
+- Protected API endpoints
+- Authenticated user profile retrieval
+- Interactive API documentation using Swagger UI
 
 ## Technology Stack
 
-- Frontend: React, Tailwind CSS (planned)
-- Backend: Python, FastAPI
-- Database: PostgreSQL (planned)
-- Authentication: JWT (planned)
-- Version Control: Git and GitHub
+### Backend
 
-## Run the Backend
+- Python
+- FastAPI
+- SQLAlchemy
+- PostgreSQL
+- Pydantic
+- PyJWT
+- Argon2
 
-Navigate to the backend directory:
+### Planned Frontend
 
-    cd backend
-    python -m venv venv
-    .\venv\Scripts\Activate.ps1
-    python -m pip install -r requirements.txt
-    python -m uvicorn main:app --reload
+- React
+- Vite
+- Tailwind CSS
 
-API documentation:
-http://127.0.0.1:8000/docs
+## API Endpoints
+
+| Method | Endpoint  | Description                         |
+| ------ | --------- | ----------------------------------- |
+| GET    | /         | API welcome message                 |
+| GET    | /health   | Health check                        |
+| POST   | /register | Register a new user                 |
+| POST   | /login    | Authenticate a user                 |
+| GET    | /me       | Retrieve authenticated user profile |
+
+## Project Structure
+
+    ApplyTrack/
+    ├── backend/
+    │   ├── main.py
+    │   ├── database.py
+    │   ├── models.py
+    │   ├── schemas.py
+    │   ├── auth.py
+    │   └── requirements.txt
+    ├── frontend/
+    ├── .gitignore
+    └── README.md
+
+## Upcoming Features
+
+- Job application management
+- Application status tracking
+- Search and filtering
+- Interview scheduling
+- Dashboard and analytics
+- Responsive frontend
+- Automated testing
+- Cloud deployment
 
 ## Project Status
 
-Under active development.
-
-## Author
-
-Ujjwal Paroha
+Currently under active development.

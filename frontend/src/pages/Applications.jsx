@@ -7,6 +7,7 @@ import {
   X,
   BriefcaseBusiness,
   ExternalLink,
+  Download,
 } from "lucide-react";
 
 import api from "../services/api";
@@ -51,6 +52,57 @@ function errorMessage(error) {
   }
 
   return "Something went wrong. Please try again.";
+}
+
+// CSV EXPORT FUNCTION
+function exportApplications(applications) {
+  if (applications.length === 0) return;
+
+  const columns = [
+    ["Company", "company_name"],
+    ["Job Title", "job_title"],
+    ["Location", "location"],
+    ["Salary", "salary"],
+    ["Status", "status"],
+    ["Applied Date", "applied_date"],
+    ["Interview Date", "interview_date"],
+    ["Job URL", "job_url"],
+    ["Notes", "notes"],
+  ];
+
+  const escapeCSV = (value) => {
+    let text = String(value ?? "");
+
+    if (/^[\s\uFEFF]*[=+\-@＝＋－＠]|^[\t\r\n]/u.test(text)) {
+      text = "'" + text;
+    }
+
+    return '"' + text.replace(/"/g, '""') + '"';
+  };
+
+  const headers = columns.map(([label]) => escapeCSV(label)).join(",");
+
+  const rows = applications.map((application) =>
+    columns.map(([, key]) => escapeCSV(application[key])).join(","),
+  );
+
+  const csv = [headers, ...rows].join("\r\n");
+
+  const blob = new Blob(["\uFEFF", csv], {
+    type: "text/csv;charset=utf-8;",
+  });
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = url;
+  link.download = "applytrack_applications.csv";
+
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export default function Applications() {
@@ -191,10 +243,35 @@ export default function Applications() {
           <p>Manage and track all your job opportunities.</p>
         </div>
 
-        <button className="action-button" onClick={openAddModal}>
-          <Plus size={19} />
-          Add application
-        </button>
+        {/* HEADER BUTTONS */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            flexWrap: "wrap",
+          }}
+        >
+          <button
+            type="button"
+            className="action-button"
+            onClick={() => exportApplications(applications)}
+            disabled={loading || Boolean(error) || applications.length === 0}
+            title="Export all applications to CSV"
+          >
+            <Download size={19} />
+            Export CSV
+          </button>
+
+          <button
+            type="button"
+            className="action-button"
+            onClick={openAddModal}
+          >
+            <Plus size={19} />
+            Add application
+          </button>
+        </div>
       </header>
 
       <div className="dashboard-panel">

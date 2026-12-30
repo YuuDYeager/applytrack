@@ -7,6 +7,21 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  // Listen for expired authentication sessions
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setUser(null);
+      setLoading(false);
+    };
+
+    window.addEventListener("auth:expired", handleSessionExpired);
+
+    return () => {
+      window.removeEventListener("auth:expired", handleSessionExpired);
+    };
+  }, []);
+
+  // Restore authentication when the application loads
   useEffect(() => {
     const initializeAuth = async () => {
       const token = localStorage.getItem("access_token");
@@ -30,6 +45,7 @@ export function AuthProvider({ children }) {
     initializeAuth();
   }, []);
 
+  // Login
   const login = async (email, password) => {
     const response = await api.post("/login", {
       email,
@@ -48,6 +64,7 @@ export function AuthProvider({ children }) {
     }
   };
 
+  // Register
   const register = async (name, email, password) => {
     await api.post("/register", {
       name,
@@ -56,6 +73,7 @@ export function AuthProvider({ children }) {
     });
   };
 
+  // Logout
   const logout = () => {
     localStorage.removeItem("access_token");
     setUser(null);

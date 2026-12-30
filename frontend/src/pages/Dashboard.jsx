@@ -29,6 +29,7 @@ import {
 
 import { useAuth } from "../context/AuthContext";
 import api from "../services/api";
+import ActivityTimeline from "../components/ActivityTimeline";
 
 const COLORS = {
   Applied: "#818cf8",
@@ -42,6 +43,7 @@ const COLORS = {
 const CLOSED_STATUSES = ["Rejected", "Withdrawn", "Offer"];
 
 // Calculate calendar days remaining until an interview
+
 function getDaysRemaining(date, now) {
   const today = new Date(now);
   const interview = new Date(date);
@@ -62,6 +64,7 @@ function getDaysRemaining(date, now) {
 }
 
 // Generate countdown text
+
 function getCountdown(date, now) {
   const days = getDaysRemaining(date, now);
 
@@ -72,6 +75,7 @@ function getCountdown(date, now) {
 }
 
 // Format interview time
+
 function formatInterviewTime(date) {
   return new Date(date).toLocaleTimeString("en-IN", {
     hour: "numeric",
@@ -81,6 +85,7 @@ function formatInterviewTime(date) {
 }
 
 // Format full interview date
+
 function formatInterviewDate(date) {
   return new Date(date).toLocaleDateString("en-IN", {
     weekday: "long",
@@ -124,6 +129,7 @@ export default function Dashboard() {
   }, []);
 
   // Update interview countdowns every minute
+
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(Date.now());
@@ -155,6 +161,7 @@ export default function Dashboard() {
   }
 
   // Filter and sort upcoming interviews
+
   const upcomingInterviews = applications
     .filter((application) => {
       if (!application.interview_date) return false;
@@ -704,6 +711,12 @@ export default function Dashboard() {
           </div>
         )}
       </section>
+
+      {/* APPLICATION ACTIVITY TIMELINE */}
+
+      <ActivityTimeline />
+
+      {/* DASHBOARD FOOTER */}
 
       <footer className="dashboard-footer">
         ApplyTrack — Built for your next opportunity.

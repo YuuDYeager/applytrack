@@ -22,11 +22,18 @@ class User(Base):
         cascade="all, delete-orphan"
     )
 
+    activity_logs = relationship(
+        "ActivityLog",
+        back_populates="user",
+        cascade="all, delete-orphan"
+    )
+
 
 class JobApplication(Base):
     __tablename__ = "job_applications"
 
     id = Column(Integer, primary_key=True, index=True)
+
     user_id = Column(
         Integer,
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -47,4 +54,72 @@ class JobApplication(Base):
     user = relationship(
         "User",
         back_populates="applications"
+    )
+
+    activity_logs = relationship(
+        "ActivityLog",
+        back_populates="application",
+        passive_deletes=True
+    )
+
+
+class ActivityLog(Base):
+    __tablename__ = "activity_logs"
+
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    application_id = Column(
+        Integer,
+        ForeignKey("job_applications.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+
+    action = Column(
+        String(50),
+        nullable=False
+    )
+
+    company_name = Column(
+        String(150),
+        nullable=False
+    )
+
+    job_title = Column(
+        String(150),
+        nullable=False
+    )
+
+    old_status = Column(String(30), nullable=True)
+
+    new_status = Column(String(30), nullable=True)
+
+    description = Column(Text, nullable=False)
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        index=True
+    )
+
+    user = relationship(
+        "User",
+        back_populates="activity_logs"
+    )
+
+    application = relationship(
+        "JobApplication",
+        back_populates="activity_logs"
     )

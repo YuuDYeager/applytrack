@@ -61,6 +61,7 @@ class ApplicationResponse(ApplicationCreate):
 class ApplicationUpdate(ApplicationCreate):
     pass
 
+
 class DashboardStats(BaseModel):
     total: int
     applied: int
@@ -70,3 +71,32 @@ class DashboardStats(BaseModel):
     rejected: int
     withdrawn: int
     success_rate: float
+
+
+# ==========================================
+# ACTIVITY TIMELINE SCHEMAS
+# ==========================================
+
+
+class ActivityAction(str, Enum):
+    CREATED = "CREATED"
+    UPDATED = "UPDATED"
+    STATUS_CHANGED = "STATUS_CHANGED"
+    INTERVIEW_SCHEDULED = "INTERVIEW_SCHEDULED"
+    INTERVIEW_RESCHEDULED = "INTERVIEW_RESCHEDULED"
+    INTERVIEW_CANCELLED = "INTERVIEW_CANCELLED"
+    DELETED = "DELETED"
+
+
+class ActivityResponse(BaseModel):
+    id: int
+    application_id: int | None
+    action: ActivityAction
+    company_name: str
+    job_title: str
+    old_status: ApplicationStatus | None = None
+    new_status: ApplicationStatus | None = None
+    description: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

@@ -787,3 +787,276 @@
     padding: 20px;
   }
 }
+
+/* ==========================================
+   ACTIVITY TIMELINE
+========================================== */
+
+.activity-panel {
+  margin-top: 24px;
+}
+
+.activity-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+
+.activity-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activity-heading h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+
+.activity-subtitle {
+  margin: 7px 0 0;
+  font-size: 13px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+.activity-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activity-filter {
+  padding: 10px 12px;
+  background: #151b2d;
+  border: 1px solid #293247;
+  border-radius: 8px;
+  color: #cbd5e1;
+  font-size: 13px;
+  outline: none;
+  cursor: pointer;
+}
+
+.activity-filter:focus {
+  border-color: #818cf8;
+}
+
+.activity-refresh {
+  width: 39px;
+  height: 39px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #151b2d;
+  border: 1px solid #293247;
+  border-radius: 8px;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.activity-refresh:hover:not(:disabled) {
+  color: #a5b4fc;
+  border-color: #818cf8;
+  background: #1e2540;
+}
+
+.activity-refresh:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.activity-timeline {
+  display: flex;
+  flex-direction: column;
+}
+
+.activity-item {
+  display: flex;
+  position: relative;
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 26px;
+}
+
+.activity-item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 42px;
+  bottom: 0;
+  left: 20px;
+  width: 2px;
+  background: #293247;
+}
+
+.activity-item:last-child {
+  padding-bottom: 8px;
+}
+
+.activity-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+}
+
+.activity-content {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.activity-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.activity-title-row h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f1f5f9;
+  margin: 0;
+}
+
+.activity-time {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.activity-company {
+  font-size: 13px;
+  color: #a5b4fc;
+  margin: 6px 0;
+  font-weight: 500;
+}
+
+.activity-description {
+  font-size: 12px;
+  color: #94a3b8;
+  margin: 0;
+  line-height: 1.7;
+}
+
+.activity-status-transition {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 10px;
+}
+
+.activity-load-more {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 16px;
+  margin-top: 18px;
+  background: transparent;
+  border: 1px solid #293247;
+  border-radius: 9px;
+  color: #a5b4fc;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.activity-load-more:hover:not(:disabled) {
+  background: #818cf810;
+  border-color: #818cf8;
+}
+
+.activity-load-more:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.activity-empty {
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  color: #94a3b8;
+}
+
+.activity-empty h3 {
+  margin: 0;
+  color: #e2e8f0;
+  font-size: 15px;
+}
+
+.activity-empty p {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.activity-empty .activity-load-more {
+  width: auto;
+}
+
+.activity-spinning {
+  animation: activity-spin 1s linear infinite;
+}
+
+@keyframes activity-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 600px) {
+  .activity-header {
+    flex-direction: column;
+  }
+
+  .activity-controls {
+    width: 100%;
+  }
+
+  .activity-filter {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .activity-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .activity-item {
+    gap: 12px;
+  }
+
+  .activity-heading h2 {
+    font-size: 17px;
+  }
+}

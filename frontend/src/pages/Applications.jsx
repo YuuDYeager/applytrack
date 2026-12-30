@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
+
 import {
   Plus,
   Search,
@@ -8,9 +9,13 @@ import {
   BriefcaseBusiness,
   ExternalLink,
   Download,
+  LayoutGrid,
+  List,
+  RefreshCw,
 } from "lucide-react";
 
 import api from "../services/api";
+import KanbanBoard from "../components/KanbanBoard";
 
 const STATUSES = [
   "Applied",
@@ -30,17 +35,37 @@ const COLORS = {
   Withdrawn: "#94a3b8",
 };
 
+// ==========================================
+// LOCAL DATE AND TIME HELPERS
+// ==========================================
+
+function toLocalDateTime(value) {
+  if (!value) return "";
+
+  const date = new Date(value);
+
+  if (!Number.isFinite(date.getTime())) return "";
+
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+
+  return localDate.toISOString().slice(0, 16);
+}
+
 const emptyForm = () => ({
   company_name: "",
   job_title: "",
   location: "",
   salary: "",
   status: "Applied",
-  applied_date: new Date().toLocaleDateString("en-CA"),
+  applied_date: toLocalDateTime(new Date()).slice(0, 10),
   interview_date: "",
   job_url: "",
   notes: "",
 });
+
+// ==========================================
+// ERROR HANDLING
+// ==========================================
 
 function errorMessage(error) {
   const detail = error.response?.data?.detail;
@@ -54,7 +79,10 @@ function errorMessage(error) {
   return "Something went wrong. Please try again.";
 }
 
+// ==========================================
 // CSV EXPORT FUNCTION
+// ==========================================
+
 function exportApplications(applications) {
   if (applications.length === 0) return;
 
@@ -105,6 +133,10 @@ function exportApplications(applications) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// ==========================================
+// MAIN APPLICATIONS PAGE
+// ==========================================
+
 export default function Applications() {
   const [applications, setApplications] = useState([]);
   const [search, setSearch] = useState("");
@@ -114,8 +146,25 @@ export default function Applications() {
   const [form, setForm] = useState(emptyForm);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [formError, setFormError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const mutationLock = useRef(false);
+
+  const [viewMode, setViewMode] = useState(() => {
+    return localStorage.getItem("applytrack_view") === "board"
+      ? "board"
+      : "list";
+  });
+
+  const busy = loading || saving || moving || deleting;
+
+  // ==========================================
+  // FETCH APPLICATIONS
+  // ==========================================
 
   const fetchApplications = async () => {
     setLoading(true);
@@ -123,6 +172,7 @@ export default function Applications() {
 
     try {
       const response = await api.get("/applications");
+
       setApplications(response.data);
     } catch (err) {
       setError(errorMessage(err));
@@ -135,14 +185,44 @@ export default function Applications() {
     fetchApplications();
   }, []);
 
+  // Save preferred view
+
+  useEffect(() => {
+    localStorage.setItem("applytrack_view", viewMode);
+  }, [viewMode]);
+
+  // Automatically dismiss success messages
+
+  useEffect(() => {
+    if (!success) return;
+
+    const timer = setTimeout(() => {
+      setSuccess("");
+    }, 4000);
+
+    return () => clearTimeout(timer);
+  }, [success]);
+
+  // ==========================================
+  // ADD APPLICATION MODAL
+  // ==========================================
+
   const openAddModal = () => {
+    if (busy) return;
+
     setEditingId(null);
     setForm(emptyForm());
     setFormError("");
     setShowModal(true);
   };
 
+  // ==========================================
+  // EDIT APPLICATION MODAL
+  // ==========================================
+
   const openEditModal = (application) => {
+    if (busy) return;
+
     setEditingId(application.id);
 
     setForm({
@@ -152,9 +232,9 @@ export default function Applications() {
       salary: application.salary ?? "",
       status: application.status || "Applied",
       applied_date: application.applied_date || "",
-      interview_date: application.interview_date
-        ? application.interview_date.slice(0, 16)
-        : "",
+
+      interview_date: toLocalDateTime(application.interview_date),
+
       job_url: application.job_url || "",
       notes: application.notes || "",
     });
@@ -172,55 +252,193 @@ export default function Applications() {
     }));
   };
 
+  // ==========================================
+  // CREATE OR UPDATE APPLICATION
+  // ==========================================
+
   const handleSubmit = async (event) => {
     event.preventDefault();
+
+    if (mutationLock.current) return;
+
+    mutationLock.current = true;
+
     setSaving(true);
     setFormError("");
-
-    const payload = {
-      company_name: form.company_name.trim(),
-      job_title: form.job_title.trim(),
-      location: form.location || null,
-      salary: form.salary || null,
-      status: form.status,
-      applied_date: form.applied_date,
-      interview_date: form.interview_date
-        ? new Date(form.interview_date).toISOString()
-        : null,
-      job_url: form.job_url || null,
-      notes: form.notes || null,
-    };
+    setSuccess("");
 
     try {
+      const originalApplication = applications.find(
+        (application) => application.id === editingId,
+      );
+
+      const unchangedInterview =
+        originalApplication &&
+        form.interview_date ===
+          toLocalDateTime(originalApplication.interview_date);
+
+      const payload = {
+        company_name: form.company_name.trim(),
+        job_title: form.job_title.trim(),
+        location: form.location || null,
+        salary: form.salary || null,
+        status: form.status,
+        applied_date: form.applied_date,
+
+        interview_date: unchangedInterview
+          ? originalApplication.interview_date
+          : form.interview_date
+            ? new Date(form.interview_date).toISOString()
+            : null,
+
+        job_url: form.job_url || null,
+        notes: form.notes || null,
+      };
+
       if (editingId !== null) {
         await api.put(`/applications/${editingId}`, payload);
+
+        setSuccess("Application updated successfully.");
       } else {
         await api.post("/applications", payload);
+
+        setSuccess("Application added successfully.");
       }
 
       setShowModal(false);
+
       await fetchApplications();
     } catch (err) {
       setFormError(errorMessage(err));
     } finally {
       setSaving(false);
+      mutationLock.current = false;
     }
   };
 
+  // ==========================================
+  // DELETE APPLICATION
+  // ==========================================
+
   const handleDelete = async (application) => {
+    if (busy || mutationLock.current) return;
+
     const confirmed = window.confirm(
       `Delete your application to ${application.company_name}?`,
     );
 
     if (!confirmed) return;
 
+    mutationLock.current = true;
+
+    setDeleting(true);
+    setError("");
+    setSuccess("");
+
     try {
       await api.delete(`/applications/${application.id}`);
+
+      setSuccess("Application deleted successfully.");
+
       await fetchApplications();
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      setDeleting(false);
+      mutationLock.current = false;
     }
   };
+
+  // ==========================================
+  // KANBAN STATUS UPDATE
+  // ==========================================
+
+  const handleStatusChange = async (applicationId, newStatus) => {
+    if (busy || mutationLock.current) return;
+
+    if (!STATUSES.includes(newStatus)) return;
+
+    const application = applications.find((item) => item.id === applicationId);
+
+    if (!application) return;
+
+    if (application.status === newStatus) return;
+
+    mutationLock.current = true;
+
+    const oldStatus = application.status;
+
+    setMoving(true);
+    setError("");
+    setSuccess("");
+
+    // Optimistic UI update
+
+    setApplications((previous) =>
+      previous.map((item) =>
+        item.id === applicationId
+          ? {
+              ...item,
+              status: newStatus,
+            }
+          : item,
+      ),
+    );
+
+    try {
+      // Preserve all existing application fields
+
+      const payload = {
+        company_name: application.company_name,
+        job_title: application.job_title,
+        location: application.location,
+        salary: application.salary,
+        status: newStatus,
+        applied_date: application.applied_date,
+        interview_date: application.interview_date,
+        job_url: application.job_url,
+        notes: application.notes,
+      };
+
+      const response = await api.put(`/applications/${applicationId}`, payload);
+
+      // Synchronize with the saved database record
+
+      setApplications((previous) =>
+        previous.map((item) =>
+          item.id === applicationId ? response.data : item,
+        ),
+      );
+
+      setSuccess(
+        `${application.company_name} moved from ${oldStatus} to ${newStatus}.`,
+      );
+    } catch (err) {
+      // Restore previous status if the request fails
+
+      setApplications((previous) =>
+        previous.map((item) =>
+          item.id === applicationId
+            ? {
+                ...item,
+                status: oldStatus,
+              }
+            : item,
+        ),
+      );
+
+      setError(
+        `Unable to confirm the status update. ${errorMessage(err)} Refresh to verify the saved status.`,
+      );
+    } finally {
+      setMoving(false);
+      mutationLock.current = false;
+    }
+  };
+
+  // ==========================================
+  // SEARCH AND FILTER
+  // ==========================================
 
   const filteredApplications = applications.filter((application) => {
     const query = search.trim().toLowerCase();
@@ -229,21 +447,29 @@ export default function Applications() {
       application.company_name.toLowerCase().includes(query) ||
       application.job_title.toLowerCase().includes(query);
 
-    const matchesStatus = !statusFilter || application.status === statusFilter;
+    const matchesStatus =
+      viewMode === "board" ||
+      !statusFilter ||
+      application.status === statusFilter;
 
     return matchesSearch && matchesStatus;
   });
+
+  // ==========================================
+  // USER INTERFACE
+  // ==========================================
 
   return (
     <div className="dashboard">
       <header className="dashboard-header">
         <div>
           <div className="eyebrow">JOB MANAGEMENT</div>
+
           <h1>Applications</h1>
+
           <p>Manage and track all your job opportunities.</p>
         </div>
 
-        {/* HEADER BUTTONS */}
         <div
           style={{
             display: "flex",
@@ -256,7 +482,7 @@ export default function Applications() {
             type="button"
             className="action-button"
             onClick={() => exportApplications(applications)}
-            disabled={loading || Boolean(error) || applications.length === 0}
+            disabled={busy || Boolean(error) || applications.length === 0}
             title="Export all applications to CSV"
           >
             <Download size={19} />
@@ -267,6 +493,7 @@ export default function Applications() {
             type="button"
             className="action-button"
             onClick={openAddModal}
+            disabled={busy}
           >
             <Plus size={19} />
             Add application
@@ -275,6 +502,8 @@ export default function Applications() {
       </header>
 
       <div className="dashboard-panel">
+        {/* SEARCH AND FILTER TOOLBAR */}
+
         <div className="application-toolbar">
           <div className="search-box">
             <Search size={19} />
@@ -283,38 +512,119 @@ export default function Applications() {
               type="text"
               placeholder="Search company or job role..."
               value={search}
+              disabled={moving}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
 
-          <select
-            className="filter-select"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="">All statuses</option>
+          {viewMode === "list" && (
+            <select
+              className="filter-select"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+            >
+              <option value="">All statuses</option>
 
-            {STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
-          </select>
+              {STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* VIEW TOGGLE */}
+
+          <div className="view-toggle">
+            <button
+              type="button"
+              className={`view-toggle-button ${
+                viewMode === "list" ? "view-toggle-active" : ""
+              }`}
+              onClick={() => setViewMode("list")}
+              aria-pressed={viewMode === "list"}
+              disabled={busy}
+            >
+              <List size={17} />
+              List
+            </button>
+
+            <button
+              type="button"
+              className={`view-toggle-button ${
+                viewMode === "board" ? "view-toggle-active" : ""
+              }`}
+              onClick={() => setViewMode("board")}
+              aria-pressed={viewMode === "board"}
+              disabled={busy}
+            >
+              <LayoutGrid size={17} />
+              Board
+            </button>
+          </div>
         </div>
 
-        <p className="results-count">
-          Showing {filteredApplications.length} of {applications.length}{" "}
-          applications
-        </p>
+        <div className="applications-results-row">
+          <p className="results-count">
+            Showing {filteredApplications.length} of {applications.length}{" "}
+            applications
+          </p>
 
-        {error && <div className="error-message">{error}</div>}
+          {moving && (
+            <span className="kanban-saving">
+              <RefreshCw size={14} className="activity-spinning" />
+              Saving status...
+            </span>
+          )}
+        </div>
+
+        {/* SUCCESS MESSAGE */}
+
+        {success && (
+          <div className="application-success-message" role="status">
+            {success}
+          </div>
+        )}
+
+        {/* ERROR MESSAGE */}
+
+        {error && (
+          <div className="error-message" role="alert">
+            <p>{error}</p>
+
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={fetchApplications}
+              disabled={busy}
+            >
+              <RefreshCw size={15} />
+              Refresh applications
+            </button>
+          </div>
+        )}
+
+        {/* LOADING STATE */}
 
         {loading ? (
           <div className="empty-state">
             <div className="spinner"></div>
+
             <p>Loading applications...</p>
           </div>
-        ) : filteredApplications.length === 0 ? (
+        ) : /* KANBAN BOARD VIEW */
+
+        viewMode === "board" ? (
+          <KanbanBoard
+            applications={filteredApplications}
+            onStatusChange={handleStatusChange}
+            onEdit={openEditModal}
+            onDelete={handleDelete}
+            disabled={busy || showModal}
+          />
+        ) : /* EMPTY STATE */
+
+        filteredApplications.length === 0 ? (
           <div className="empty-state">
             <BriefcaseBusiness size={44} />
 
@@ -331,13 +641,19 @@ export default function Applications() {
             </p>
 
             {applications.length === 0 && (
-              <button className="action-button" onClick={openAddModal}>
+              <button
+                className="action-button"
+                onClick={openAddModal}
+                disabled={busy}
+              >
                 <Plus size={17} />
                 Add your first application
               </button>
             )}
           </div>
         ) : (
+          /* TABLE VIEW */
+
           <div className="table-wrapper">
             <table className="applications-table">
               <thead>
@@ -366,7 +682,9 @@ export default function Applications() {
                     </td>
 
                     <td>{application.job_title}</td>
+
                     <td>{application.location || "—"}</td>
+
                     <td>{application.salary || "—"}</td>
 
                     <td>
@@ -374,7 +692,10 @@ export default function Applications() {
                         className="status-pill"
                         style={{
                           color: COLORS[application.status] || "#94a3b8",
-                          background: `${COLORS[application.status] || "#94a3b8"}18`,
+
+                          background: `${
+                            COLORS[application.status] || "#94a3b8"
+                          }18`,
                         }}
                       >
                         {application.status}
@@ -402,6 +723,7 @@ export default function Applications() {
                           className="table-action"
                           title="Edit application"
                           aria-label="Edit application"
+                          disabled={busy}
                           onClick={() => openEditModal(application)}
                         >
                           <Pencil size={17} />
@@ -411,6 +733,7 @@ export default function Applications() {
                           className="table-action delete-action"
                           title="Delete application"
                           aria-label="Delete application"
+                          disabled={busy}
                           onClick={() => handleDelete(application)}
                         >
                           <Trash2 size={17} />
@@ -424,6 +747,8 @@ export default function Applications() {
           </div>
         )}
       </div>
+
+      {/* ADD / EDIT MODAL */}
 
       {showModal && (
         <div className="modal-overlay">
@@ -464,6 +789,7 @@ export default function Applications() {
                     value={form.company_name}
                     onChange={handleChange}
                     required
+                    maxLength={100}
                   />
                 </label>
 
@@ -475,6 +801,7 @@ export default function Applications() {
                     value={form.job_title}
                     onChange={handleChange}
                     required
+                    maxLength={100}
                   />
                 </label>
 
@@ -485,6 +812,7 @@ export default function Applications() {
                     placeholder="e.g. Bengaluru"
                     value={form.location}
                     onChange={handleChange}
+                    maxLength={150}
                   />
                 </label>
 
@@ -495,6 +823,7 @@ export default function Applications() {
                     placeholder="e.g. 6 LPA"
                     value={form.salary}
                     onChange={handleChange}
+                    maxLength={100}
                   />
                 </label>
 

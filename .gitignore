@@ -27,3 +27,19 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Automated testing
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Environment secrets
+.env
+.env.*
+!.env.example

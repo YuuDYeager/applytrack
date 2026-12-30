@@ -9,6 +9,9 @@ import {
   Plus,
   ArrowUpRight,
   RefreshCw,
+  Clock,
+  CalendarCheck,
+  MapPin,
 } from "lucide-react";
 
 import {
@@ -36,6 +39,57 @@ const COLORS = {
   Withdrawn: "#94a3b8",
 };
 
+const CLOSED_STATUSES = ["Rejected", "Withdrawn", "Offer"];
+
+// Calculate calendar days remaining until an interview
+function getDaysRemaining(date, now) {
+  const today = new Date(now);
+  const interview = new Date(date);
+
+  const todayUTC = Date.UTC(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate(),
+  );
+
+  const interviewUTC = Date.UTC(
+    interview.getFullYear(),
+    interview.getMonth(),
+    interview.getDate(),
+  );
+
+  return Math.round((interviewUTC - todayUTC) / 86400000);
+}
+
+// Generate countdown text
+function getCountdown(date, now) {
+  const days = getDaysRemaining(date, now);
+
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+
+  return `In ${days} days`;
+}
+
+// Format interview time
+function formatInterviewTime(date) {
+  return new Date(date).toLocaleTimeString("en-IN", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+// Format full interview date
+function formatInterviewDate(date) {
+  return new Date(date).toLocaleDateString("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
 export default function Dashboard() {
   const { user } = useAuth();
 
@@ -43,6 +97,7 @@ export default function Dashboard() {
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [now, setNow] = useState(Date.now());
 
   const fetchDashboard = async () => {
     setLoading(true);
@@ -56,6 +111,7 @@ export default function Dashboard() {
 
       setStats(statsResponse.data);
       setApplications(applicationsResponse.data);
+      setNow(Date.now());
     } catch {
       setError("Unable to load dashboard data.");
     } finally {
@@ -65,6 +121,15 @@ export default function Dashboard() {
 
   useEffect(() => {
     fetchDashboard();
+  }, []);
+
+  // Update interview countdowns every minute
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 60000);
+
+    return () => clearInterval(timer);
   }, []);
 
   if (loading) {
@@ -89,13 +154,44 @@ export default function Dashboard() {
     );
   }
 
+  // Filter and sort upcoming interviews
+  const upcomingInterviews = applications
+    .filter((application) => {
+      if (!application.interview_date) return false;
+
+      if (CLOSED_STATUSES.includes(application.status)) {
+        return false;
+      }
+
+      const interviewTime = new Date(application.interview_date).getTime();
+
+      return Number.isFinite(interviewTime) && interviewTime >= now;
+    })
+    .sort(
+      (a, b) =>
+        new Date(a.interview_date).getTime() -
+        new Date(b.interview_date).getTime(),
+    );
+
   const chartData = [
     { name: "Applied", value: stats?.applied || 0 },
-    { name: "Shortlisted", value: stats?.shortlisted || 0 },
-    { name: "Interview", value: stats?.interview || 0 },
+    {
+      name: "Shortlisted",
+      value: stats?.shortlisted || 0,
+    },
+    {
+      name: "Interview",
+      value: stats?.interview || 0,
+    },
     { name: "Offer", value: stats?.offer || 0 },
-    { name: "Rejected", value: stats?.rejected || 0 },
-    { name: "Withdrawn", value: stats?.withdrawn || 0 },
+    {
+      name: "Rejected",
+      value: stats?.rejected || 0,
+    },
+    {
+      name: "Withdrawn",
+      value: stats?.withdrawn || 0,
+    },
   ];
 
   const pieData = chartData.filter((item) => item.value > 0);
@@ -155,6 +251,8 @@ export default function Dashboard() {
         </Link>
       </header>
 
+      {/* STATISTICS CARDS */}
+
       <section className="stats-grid">
         {cards.map((card) => {
           const Icon = card.icon;
@@ -182,6 +280,247 @@ export default function Dashboard() {
           );
         })}
       </section>
+
+      {/* UPCOMING INTERVIEW TRACKER */}
+
+      <section className="dashboard-panel" style={{ marginBottom: "24px" }}>
+        <div className="recent-header">
+          <div className="panel-heading">
+            <h2
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+              }}
+            >
+              <CalendarCheck size={23} color="#818cf8" />
+              Upcoming interviews
+            </h2>
+
+            <p>Stay prepared for your next opportunity</p>
+          </div>
+
+          <span
+            style={{
+              color: "#a5b4fc",
+              background: "#818cf818",
+              padding: "7px 12px",
+              borderRadius: "20px",
+              fontSize: "13px",
+              fontWeight: "600",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {upcomingInterviews.length} scheduled
+          </span>
+        </div>
+
+        {upcomingInterviews.length === 0 ? (
+          <div
+            className="empty-state"
+            style={{
+              padding: "30px 15px",
+            }}
+          >
+            <CalendarDays size={42} color="#64748b" />
+
+            <h3>No upcoming interviews</h3>
+
+            <p>
+              Schedule an interview in your applications and it will appear here
+              automatically.
+            </p>
+
+            <Link to="/applications" className="action-button">
+              <Plus size={17} />
+              Manage applications
+            </Link>
+          </div>
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "12px",
+              marginTop: "18px",
+            }}
+          >
+            {upcomingInterviews.map((application) => {
+              const interviewDate = new Date(application.interview_date);
+
+              const days = getDaysRemaining(application.interview_date, now);
+
+              const countdownColor =
+                days === 0 ? "#f87171" : days === 1 ? "#fbbf24" : "#818cf8";
+
+              return (
+                <div
+                  key={application.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "16px",
+                    padding: "18px",
+                    background: "#172033",
+                    border: "1px solid #263247",
+                    borderRadius: "12px",
+                  }}
+                >
+                  {/* CALENDAR DATE */}
+
+                  <div
+                    style={{
+                      minWidth: "68px",
+                      padding: "12px",
+                      borderRadius: "12px",
+                      background: "#818cf818",
+                      textAlign: "center",
+                      border: "1px solid #818cf830",
+                    }}
+                  >
+                    <div
+                      style={{
+                        color: "#a5b4fc",
+                        fontSize: "12px",
+                        fontWeight: "700",
+                        letterSpacing: "1px",
+                      }}
+                    >
+                      {interviewDate
+                        .toLocaleDateString("en-IN", {
+                          month: "short",
+                        })
+                        .toUpperCase()}
+                    </div>
+
+                    <div
+                      style={{
+                        color: "#f8fafc",
+                        fontSize: "28px",
+                        fontWeight: "700",
+                        lineHeight: "1.3",
+                      }}
+                    >
+                      {String(interviewDate.getDate()).padStart(2, "0")}
+                    </div>
+                  </div>
+
+                  {/* INTERVIEW INFORMATION */}
+
+                  <div
+                    style={{
+                      flex: "1 1 200px",
+                      minWidth: "0",
+                    }}
+                  >
+                    <h3
+                      style={{
+                        margin: "0 0 5px",
+                        color: "#f8fafc",
+                        fontSize: "17px",
+                      }}
+                    >
+                      {application.company_name}
+                    </h3>
+
+                    <p
+                      style={{
+                        margin: "0 0 10px",
+                        color: "#94a3b8",
+                        fontSize: "14px",
+                      }}
+                    >
+                      {application.job_title}
+                    </p>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "14px",
+                        color: "#94a3b8",
+                        fontSize: "13px",
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                        }}
+                      >
+                        <CalendarDays size={15} />
+
+                        {formatInterviewDate(application.interview_date)}
+                      </span>
+
+                      <span
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                        }}
+                      >
+                        <Clock size={15} />
+
+                        {formatInterviewTime(application.interview_date)}
+                      </span>
+
+                      {application.location && (
+                        <span
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "6px",
+                          }}
+                        >
+                          <MapPin size={15} />
+
+                          {application.location}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* COUNTDOWN */}
+
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "flex-end",
+                      gap: "8px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        color: countdownColor,
+                        background: `${countdownColor}18`,
+                        padding: "7px 12px",
+                        borderRadius: "20px",
+                        fontSize: "13px",
+                        fontWeight: "600",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {getCountdown(application.interview_date, now)}
+                    </span>
+
+                    <Link to="/applications" className="view-all">
+                      View applications
+                      <ArrowUpRight size={14} />
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* ANALYTICS CHARTS */}
 
       <section className="charts-grid">
         <div className="dashboard-panel">
@@ -226,7 +565,9 @@ export default function Dashboard() {
               <div className="legend-item" key={item.name}>
                 <span
                   className="legend-dot"
-                  style={{ background: COLORS[item.name] }}
+                  style={{
+                    background: COLORS[item.name],
+                  }}
                 />
 
                 <span>{item.name}</span>
@@ -240,13 +581,19 @@ export default function Dashboard() {
         <div className="dashboard-panel">
           <div className="panel-heading">
             <h2>Application pipeline</h2>
+
             <p>Track your progress across every stage</p>
           </div>
 
           <ResponsiveContainer width="100%" height={320}>
             <BarChart
               data={chartData}
-              margin={{ top: 20, right: 10, left: -20, bottom: 20 }}
+              margin={{
+                top: 20,
+                right: 10,
+                left: -20,
+                bottom: 20,
+              }}
             >
               <CartesianGrid
                 stroke="#263247"
@@ -285,10 +632,13 @@ export default function Dashboard() {
         </div>
       </section>
 
+      {/* RECENT APPLICATIONS */}
+
       <section className="dashboard-panel">
         <div className="recent-header">
           <div className="panel-heading">
             <h2>Recent applications</h2>
+
             <p>Your latest job opportunities</p>
           </div>
 
@@ -300,7 +650,9 @@ export default function Dashboard() {
         {applications.length === 0 ? (
           <div className="empty-state">
             <BriefcaseBusiness size={38} />
+
             <h3>No applications yet</h3>
+
             <p>Your tracked jobs will appear here.</p>
           </div>
         ) : (
@@ -335,7 +687,9 @@ export default function Dashboard() {
                         className="status-pill"
                         style={{
                           color: COLORS[application.status] || "#94a3b8",
-                          background: `${COLORS[application.status] || "#94a3b8"}18`,
+                          background: `${
+                            COLORS[application.status] || "#94a3b8"
+                          }18`,
                         }}
                       >
                         {application.status}

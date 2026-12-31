@@ -1,12 +1,27 @@
+import os
 import pytest
 
+from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+
+# ==========================================
+# BLOCK CLOUD DATABASE CONFIGURATION
+# ==========================================
+
+load_dotenv()
+
+if os.getenv("DATABASE_URL", "").strip():
+    raise RuntimeError(
+        "Automated tests cannot run with DATABASE_URL configured. "
+        "Use the local PostgreSQL configuration instead."
+    )
+
+
 from database import Base, DATABASE_URL, get_db
 import models
-from main import app, limiter
 
 
 # ==========================================
@@ -15,11 +30,32 @@ from main import app, limiter
 
 TEST_DATABASE_NAME = "applytrack_test"
 
+ALLOWED_TEST_HOSTS = {
+    "localhost",
+    "127.0.0.1",
+    "::1"
+}
+
+if DATABASE_URL.get_backend_name() != "postgresql":
+    raise RuntimeError(
+        "Tests require PostgreSQL."
+    )
+
+if DATABASE_URL.host not in ALLOWED_TEST_HOSTS:
+    raise RuntimeError(
+        "Automated tests require a local PostgreSQL server."
+    )
+
+if DATABASE_URL.database != "applytrack":
+    raise RuntimeError(
+        "Tests must start from the local applytrack configuration."
+    )
+
 TEST_DATABASE_URL = DATABASE_URL.set(
     database=TEST_DATABASE_NAME
 )
 
-if TEST_DATABASE_URL.database != "applytrack_test":
+if TEST_DATABASE_URL.database != TEST_DATABASE_NAME:
     raise RuntimeError(
         "Unsafe database configuration."
     )
@@ -29,10 +65,26 @@ if TEST_DATABASE_URL.database == DATABASE_URL.database:
         "Test database cannot be the main database."
     )
 
+if TEST_DATABASE_URL.host not in ALLOWED_TEST_HOSTS:
+    raise RuntimeError(
+        "Remote test database connections are prohibited."
+    )
+
+if TEST_DATABASE_URL.query:
+    raise RuntimeError(
+        "Unexpected test database connection parameters."
+    )
+
+
+from main import app, limiter
+
 
 test_engine = create_engine(
     TEST_DATABASE_URL,
-    pool_pre_ping=True
+    pool_pre_ping=True,
+    connect_args={
+        "connect_timeout": 10
+    }
 )
 
 TestingSessionLocal = sessionmaker(
@@ -43,28 +95,57 @@ TestingSessionLocal = sessionmaker(
 
 
 # ==========================================
+# VERIFY SAFE DATABASE CONNECTION
+# ==========================================
+
+def verify_test_database(connection):
+
+    result = connection.execute(
+        text(
+            "SELECT current_database(), "
+            "host(inet_server_addr())"
+        )
+    ).one()
+
+    database_name = result[0]
+    server_address = result[1]
+
+    if database_name != TEST_DATABASE_NAME:
+        raise RuntimeError(
+            "Connected to an unsafe database."
+        )
+
+    if server_address not in {
+        "127.0.0.1",
+        "::1"
+    }:
+        raise RuntimeError(
+            "Connected to a non-local PostgreSQL server."
+        )
+
+
+# ==========================================
 # CREATE TEST DATABASE TABLES
 # ==========================================
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_test_database():
 
-    with test_engine.connect() as connection:
+    try:
 
-        database_name = connection.execute(
-            text("SELECT current_database()")
-        ).scalar_one()
+        with test_engine.begin() as connection:
 
-        if database_name != TEST_DATABASE_NAME:
-            raise RuntimeError(
-                "Connected to an unsafe database."
+            verify_test_database(connection)
+
+            Base.metadata.create_all(
+                bind=connection
             )
 
-    Base.metadata.create_all(bind=test_engine)
+        yield
 
-    yield
+    finally:
 
-    test_engine.dispose()
+        test_engine.dispose()
 
 
 # ==========================================
@@ -87,9 +168,11 @@ def isolate_rate_limiter():
     limiter.enabled = False
 
     try:
+
         yield
 
     finally:
+
         limiter.reset()
         limiter.enabled = previous_enabled
 
@@ -105,9 +188,11 @@ def enable_rate_limiting(isolate_rate_limiter):
     limiter.enabled = True
 
     try:
+
         yield limiter
 
     finally:
+
         limiter.reset()
         limiter.enabled = False
 
@@ -120,14 +205,7 @@ def clean_test_database():
 
     with test_engine.begin() as connection:
 
-        database_name = connection.execute(
-            text("SELECT current_database()")
-        ).scalar_one()
-
-        if database_name != TEST_DATABASE_NAME:
-            raise RuntimeError(
-                "Database cleanup blocked."
-            )
+        verify_test_database(connection)
 
         connection.execute(
             text(
@@ -152,9 +230,11 @@ def db_session(setup_test_database):
     session = TestingSessionLocal()
 
     try:
+
         yield session
 
     finally:
+
         session.rollback()
         session.close()
 
@@ -173,9 +253,11 @@ def client(db_session):
         db = TestingSessionLocal()
 
         try:
+
             yield db
 
         finally:
+
             db.close()
 
     previous_overrides = app.dependency_overrides.copy()
@@ -183,11 +265,15 @@ def client(db_session):
     app.dependency_overrides[get_db] = override_get_db
 
     try:
+
         with TestClient(app) as test_client:
+
             yield test_client
 
     finally:
+
         app.dependency_overrides.clear()
+
         app.dependency_overrides.update(
             previous_overrides
         )

@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from database import Base, DATABASE_URL, get_db
 import models
-from main import app
+from main import app, limiter
 
 
 # ==========================================
@@ -18,8 +18,6 @@ TEST_DATABASE_NAME = "applytrack_test"
 TEST_DATABASE_URL = DATABASE_URL.set(
     database=TEST_DATABASE_NAME
 )
-
-# Safety checks
 
 if TEST_DATABASE_URL.database != "applytrack_test":
     raise RuntimeError(
@@ -51,9 +49,8 @@ TestingSessionLocal = sessionmaker(
 @pytest.fixture(scope="session", autouse=True)
 def setup_test_database():
 
-    # Verify the actual connected database
-
     with test_engine.connect() as connection:
+
         database_name = connection.execute(
             text("SELECT current_database()")
         ).scalar_one()
@@ -68,6 +65,51 @@ def setup_test_database():
     yield
 
     test_engine.dispose()
+
+
+# ==========================================
+# RATE LIMIT ISOLATION
+# ==========================================
+
+@pytest.fixture(autouse=True)
+def isolate_rate_limiter():
+
+    if not limiter._storage.__class__.__module__.startswith(
+        "limits.storage.memory"
+    ):
+        raise RuntimeError(
+            "Tests require isolated in-memory rate limit storage."
+        )
+
+    previous_enabled = limiter.enabled
+
+    limiter.reset()
+    limiter.enabled = False
+
+    try:
+        yield
+
+    finally:
+        limiter.reset()
+        limiter.enabled = previous_enabled
+
+
+# ==========================================
+# ENABLE RATE LIMITING FOR SECURITY TESTS
+# ==========================================
+
+@pytest.fixture
+def enable_rate_limiting(isolate_rate_limiter):
+
+    limiter.reset()
+    limiter.enabled = True
+
+    try:
+        yield limiter
+
+    finally:
+        limiter.reset()
+        limiter.enabled = False
 
 
 # ==========================================
@@ -149,6 +191,19 @@ def client(db_session):
         app.dependency_overrides.update(
             previous_overrides
         )
+
+
+# ==========================================
+# RATE LIMITED TEST CLIENT
+# ==========================================
+
+@pytest.fixture
+def rate_limited_client(
+    client,
+    enable_rate_limiting
+):
+
+    return client
 
 
 # ==========================================

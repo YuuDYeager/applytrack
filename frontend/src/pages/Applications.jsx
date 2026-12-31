@@ -232,9 +232,7 @@ export default function Applications() {
       salary: application.salary ?? "",
       status: application.status || "Applied",
       applied_date: application.applied_date || "",
-
       interview_date: toLocalDateTime(application.interview_date),
-
       job_url: application.job_url || "",
       notes: application.notes || "",
     });
@@ -259,7 +257,17 @@ export default function Applications() {
   const handleSubmit = async (event) => {
     event.preventDefault();
 
-    if (mutationLock.current) return;
+    if (busy || mutationLock.current) return;
+
+    if (!form.company_name.trim() || !form.job_title.trim()) {
+      setFormError("Company name and job title cannot be empty.");
+      return;
+    }
+
+    if (form.job_url.trim() && !/^https?:\/\//i.test(form.job_url.trim())) {
+      setFormError("Job listing URL must start with http:// or https://.");
+      return;
+    }
 
     mutationLock.current = true;
 
@@ -280,8 +288,8 @@ export default function Applications() {
       const payload = {
         company_name: form.company_name.trim(),
         job_title: form.job_title.trim(),
-        location: form.location || null,
-        salary: form.salary || null,
+        location: form.location.trim() || null,
+        salary: form.salary.trim() || null,
         status: form.status,
         applied_date: form.applied_date,
 
@@ -291,8 +299,8 @@ export default function Applications() {
             ? new Date(form.interview_date).toISOString()
             : null,
 
-        job_url: form.job_url || null,
-        notes: form.notes || null,
+        job_url: form.job_url.trim() || null,
+        notes: form.notes.trim() || null,
       };
 
       if (editingId !== null) {
@@ -350,11 +358,11 @@ export default function Applications() {
   };
 
   // ==========================================
-  // KANBAN STATUS UPDATE
+  // KANBAN STATUS UPDATE - PATCH
   // ==========================================
 
   const handleStatusChange = async (applicationId, newStatus) => {
-    if (busy || mutationLock.current) return;
+    if (busy || mutationLock.current || showModal) return;
 
     if (!STATUSES.includes(newStatus)) return;
 
@@ -386,21 +394,15 @@ export default function Applications() {
     );
 
     try {
-      // Preserve all existing application fields
+      // Send only the status to the backend.
+      // Other application fields remain untouched.
 
-      const payload = {
-        company_name: application.company_name,
-        job_title: application.job_title,
-        location: application.location,
-        salary: application.salary,
-        status: newStatus,
-        applied_date: application.applied_date,
-        interview_date: application.interview_date,
-        job_url: application.job_url,
-        notes: application.notes,
-      };
-
-      const response = await api.put(`/applications/${applicationId}`, payload);
+      const response = await api.patch(
+        `/applications/${applicationId}/status`,
+        {
+          status: newStatus,
+        },
+      );
 
       // Synchronize with the saved database record
 
@@ -411,10 +413,10 @@ export default function Applications() {
       );
 
       setSuccess(
-        `${application.company_name} moved from ${oldStatus} to ${newStatus}.`,
+        `${response.data.company_name} status updated to ${response.data.status}.`,
       );
     } catch (err) {
-      // Restore previous status if the request fails
+      // Restore previous local status if request fails
 
       setApplications((previous) =>
         previous.map((item) =>
@@ -445,7 +447,8 @@ export default function Applications() {
 
     const matchesSearch =
       application.company_name.toLowerCase().includes(query) ||
-      application.job_title.toLowerCase().includes(query);
+      application.job_title.toLowerCase().includes(query) ||
+      (application.location || "").toLowerCase().includes(query);
 
     const matchesStatus =
       viewMode === "board" ||
@@ -510,9 +513,10 @@ export default function Applications() {
 
             <input
               type="text"
-              placeholder="Search company or job role..."
+              placeholder="Search company, role or location..."
               value={search}
               disabled={moving}
+              maxLength={150}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
@@ -612,9 +616,9 @@ export default function Applications() {
 
             <p>Loading applications...</p>
           </div>
-        ) : /* KANBAN BOARD VIEW */
+        ) : viewMode === "board" ? (
+          /* KANBAN BOARD VIEW */
 
-        viewMode === "board" ? (
           <KanbanBoard
             applications={filteredApplications}
             onStatusChange={handleStatusChange}
@@ -622,9 +626,9 @@ export default function Applications() {
             onDelete={handleDelete}
             disabled={busy || showModal}
           />
-        ) : /* EMPTY STATE */
+        ) : filteredApplications.length === 0 ? (
+          /* EMPTY STATE */
 
-        filteredApplications.length === 0 ? (
           <div className="empty-state">
             <BriefcaseBusiness size={44} />
 
@@ -714,6 +718,7 @@ export default function Applications() {
                               target="_blank"
                               rel="noopener noreferrer"
                               title="Open job listing"
+                              aria-label="Open job listing"
                             >
                               <ExternalLink size={17} />
                             </a>
@@ -777,7 +782,11 @@ export default function Applications() {
               </button>
             </div>
 
-            {formError && <div className="error-message">{formError}</div>}
+            {formError && (
+              <div className="error-message" role="alert">
+                {formError}
+              </div>
+            )}
 
             <form onSubmit={handleSubmit}>
               <div className="form-grid">
@@ -871,6 +880,7 @@ export default function Applications() {
                     placeholder="https://..."
                     value={form.job_url}
                     onChange={handleChange}
+                    maxLength={2048}
                   />
                 </label>
 
@@ -882,6 +892,7 @@ export default function Applications() {
                     placeholder="Interview details, recruiter information, follow-ups..."
                     value={form.notes}
                     onChange={handleChange}
+                    maxLength={10000}
                   />
                 </label>
               </div>
@@ -896,11 +907,7 @@ export default function Applications() {
                   Cancel
                 </button>
 
-                <button
-                  type="submit"
-                  className="action-button"
-                  disabled={saving}
-                >
+                <button type="submit" className="action-button" disabled={busy}>
                   {saving
                     ? "Saving..."
                     : editingId !== null

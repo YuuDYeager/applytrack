@@ -1,11 +1,31 @@
-from fastapi import FastAPI, Depends, HTTPException, Response, Query
+import os
+import logging
+
+from fastapi import (
+    FastAPI,
+    Depends,
+    HTTPException,
+    Response,
+    Query,
+    Path,
+    Request
+)
+
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy import or_, func
 
+from pydantic import BaseModel, ConfigDict
+from dotenv import load_dotenv
+
 from datetime import datetime, timezone
+
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 from database import get_db
 from models import User, JobApplication, ActivityLog
@@ -33,23 +53,184 @@ from auth import (
 
 
 # ==========================================
+# ENVIRONMENT CONFIGURATION
+# ==========================================
+
+load_dotenv()
+
+logger = logging.getLogger("applytrack")
+
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+    if origin.strip()
+]
+
+if "*" in CORS_ORIGINS:
+    raise RuntimeError(
+        "Wildcard CORS origins are not permitted."
+    )
+
+
+# ==========================================
+# RATE LIMIT CONFIGURATION
+# ==========================================
+
+RATE_LIMIT_ENABLED = (
+    os.getenv("RATE_LIMIT_ENABLED", "true")
+    .strip()
+    .lower() == "true"
+)
+
+LOGIN_RATE_LIMIT = os.getenv(
+    "LOGIN_RATE_LIMIT",
+    "5/minute"
+)
+
+REGISTER_RATE_LIMIT = os.getenv(
+    "REGISTER_RATE_LIMIT",
+    "3/minute"
+)
+
+limiter = Limiter(
+    key_func=get_remote_address,
+    enabled=RATE_LIMIT_ENABLED,
+    storage_uri=os.getenv(
+        "RATE_LIMIT_STORAGE_URI",
+        "memory://"
+    ),
+    headers_enabled=False
+)
+
+
+# ==========================================
 # APPLICATION CONFIGURATION
 # ==========================================
 
-app = FastAPI(title="ApplyTrack API")
+app = FastAPI(
+    title="ApplyTrack API",
+    description=(
+        "A secure job application tracking platform "
+        "with authentication, Kanban management, "
+        "analytics and activity tracking."
+    ),
+    version="1.0.0",
+    debug=False
+)
+
+app.state.limiter = limiter
 
 
-# CORS configuration for React frontend
+# ==========================================
+# RATE LIMIT ERROR HANDLER
+# ==========================================
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_error_handler(
+    request: Request,
+    exc: RateLimitExceeded
+):
+
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": (
+                "Too many requests. "
+                "Please wait before trying again."
+            )
+        }
+    )
+
+
+# ==========================================
+# CORS CONFIGURATION
+# ==========================================
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=[
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+        "OPTIONS"
     ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"]
+    allow_headers=[
+        "Authorization",
+        "Content-Type"
+    ]
+)
+
+
+# ==========================================
+# SECURITY RESPONSE HEADERS
+# ==========================================
+
+@app.middleware("http")
+async def add_security_headers(
+    request: Request,
+    call_next
+):
+
+    response = await call_next(request)
+
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
+
+
+# ==========================================
+# DATABASE ERROR HANDLER
+# ==========================================
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(
+    request: Request,
+    exc: SQLAlchemyError
+):
+
+    logger.error(
+        "Database operation failed: %s",
+        type(exc).__name__
+    )
+
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": (
+                "A database error occurred. "
+                "Please try again later."
+            )
+        }
+    )
+
+
+# ==========================================
+# STATUS UPDATE SCHEMA
+# ==========================================
+
+class ApplicationStatusUpdate(BaseModel):
+
+    status: ApplicationStatus
+
+    model_config = ConfigDict(extra="forbid")
+
+
+# ==========================================
+# LOGIN TIMING PROTECTION
+# ==========================================
+
+DUMMY_PASSWORD_HASH = hash_password(
+    "ApplyTrackDummyPasswordNotForLogin"
 )
 
 
@@ -91,10 +272,14 @@ def normalize_datetime(value: datetime | None):
     if value is None:
         return None
 
-    if value.tzinfo is None:
+    if value.tzinfo is None or value.utcoffset() is None:
+
         raise HTTPException(
             status_code=422,
-            detail="Interview date must include timezone information"
+            detail=(
+                "Interview date must include "
+                "timezone information"
+            )
         )
 
     return value.astimezone(timezone.utc)
@@ -108,11 +293,64 @@ def format_activity_date(value: datetime):
 
 
 # ==========================================
+# APPLICATION VALIDATION HELPER
+# ==========================================
+
+def validate_application_payload(payload: dict):
+
+    for field in ["company_name", "job_title"]:
+
+        value = payload[field].strip()
+
+        if not value:
+
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"{field.replace('_', ' ').capitalize()} "
+                    "cannot be empty"
+                )
+            )
+
+        payload[field] = value
+
+    optional_field_limits = {
+        "location": 150,
+        "salary": 100,
+        "job_url": 2048,
+        "notes": 10000
+    }
+
+    for field, max_length in optional_field_limits.items():
+
+        value = payload.get(field)
+
+        if value is not None:
+
+            value = value.strip()
+
+            if len(value) > max_length:
+
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"{field.replace('_', ' ').capitalize()} "
+                        f"cannot exceed {max_length} characters"
+                    )
+                )
+
+            payload[field] = value or None
+
+    return payload
+
+
+# ==========================================
 # GENERAL ENDPOINTS
 # ==========================================
 
 @app.get("/")
 def home():
+
     return {
         "message": "ApplyTrack Backend Running Successfully"
     }
@@ -120,6 +358,7 @@ def home():
 
 @app.get("/health")
 def health_check():
+
     return {"status": "healthy"}
 
 
@@ -132,25 +371,36 @@ def health_check():
     response_model=UserResponse,
     status_code=201
 )
+@limiter.limit(REGISTER_RATE_LIMIT)
 def register(
+    request: Request,
     user: UserCreate,
     db: Session = Depends(get_db)
 ):
 
-    email = user.email.lower()
+    email = user.email.lower().strip()
+    name = user.name.strip()
+
+    if len(name) < 2:
+
+        raise HTTPException(
+            status_code=422,
+            detail="Name must contain at least 2 characters"
+        )
 
     existing_user = db.query(User).filter(
         User.email == email
     ).first()
 
     if existing_user:
+
         raise HTTPException(
             status_code=409,
             detail="Email already registered"
         )
 
     new_user = User(
-        name=user.name,
+        name=name,
         email=email,
         hashed_password=hash_password(user.password)
     )
@@ -158,15 +408,26 @@ def register(
     db.add(new_user)
 
     try:
+
         db.commit()
 
-    except IntegrityError:
+    except IntegrityError as exc:
+
         db.rollback()
 
-        raise HTTPException(
-            status_code=409,
-            detail="Email already registered"
-        )
+        if getattr(exc.orig, "pgcode", None) == "23505":
+
+            raise HTTPException(
+                status_code=409,
+                detail="Email already registered"
+            ) from None
+
+        raise
+
+    except Exception:
+
+        db.rollback()
+        raise
 
     db.refresh(new_user)
 
@@ -178,22 +439,36 @@ def register(
 # ==========================================
 
 @app.post("/login", response_model=Token)
+@limiter.limit(LOGIN_RATE_LIMIT)
 def login(
+    request: Request,
     user: UserLogin,
     db: Session = Depends(get_db)
 ):
 
     db_user = db.query(User).filter(
-        User.email == user.email.lower()
+        User.email == user.email.lower().strip()
     ).first()
 
-    if not db_user or not verify_password(
-        user.password,
+    stored_hash = (
         db_user.hashed_password
-    ):
+        if db_user
+        else DUMMY_PASSWORD_HASH
+    )
+
+    password_valid = verify_password(
+        user.password,
+        stored_hash
+    )
+
+    if not db_user or not password_valid:
+
         raise HTTPException(
             status_code=401,
-            detail="Invalid email or password"
+            detail="Invalid email or password",
+            headers={
+                "WWW-Authenticate": "Bearer"
+            }
         )
 
     access_token = create_access_token(
@@ -214,6 +489,7 @@ def login(
 def get_profile(
     current_user: User = Depends(get_current_user)
 ):
+
     return current_user
 
 
@@ -232,7 +508,9 @@ def create_application(
     current_user: User = Depends(get_current_user)
 ):
 
-    payload = application.model_dump()
+    payload = validate_application_payload(
+        application.model_dump()
+    )
 
     payload["status"] = application.status.value
 
@@ -249,7 +527,6 @@ def create_application(
 
         db.add(new_application)
 
-        # Generate application ID before logging
         db.flush()
 
         log_activity(
@@ -264,7 +541,6 @@ def create_application(
             new_status=new_application.status
         )
 
-        # Record interview if one was scheduled
         if new_application.interview_date:
 
             log_activity(
@@ -281,6 +557,7 @@ def create_application(
         db.commit()
 
     except Exception:
+
         db.rollback()
         raise
 
@@ -290,7 +567,7 @@ def create_application(
 
 
 # ==========================================
-# GET ALL APPLICATIONS WITH SEARCH AND FILTER
+# GET ALL APPLICATIONS
 # ==========================================
 
 @app.get(
@@ -298,7 +575,10 @@ def create_application(
     response_model=list[ApplicationResponse]
 )
 def get_applications(
-    search: str | None = None,
+    search: str | None = Query(
+        default=None,
+        max_length=150
+    ),
     status: ApplicationStatus | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -308,8 +588,9 @@ def get_applications(
         JobApplication.user_id == current_user.id
     )
 
-    if search:
-        search_term = f"%{search}%"
+    if search and search.strip():
+
+        search_term = f"%{search.strip()}%"
 
         query = query.filter(
             or_(
@@ -320,6 +601,7 @@ def get_applications(
         )
 
     if status:
+
         query = query.filter(
             JobApplication.status == status.value
         )
@@ -339,7 +621,10 @@ def get_applications(
     response_model=ApplicationResponse
 )
 def get_application(
-    application_id: int,
+    application_id: int = Path(
+        ge=1,
+        le=2147483647
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -350,6 +635,7 @@ def get_application(
     ).first()
 
     if not application:
+
         raise HTTPException(
             status_code=404,
             detail="Application not found"
@@ -367,8 +653,11 @@ def get_application(
     response_model=ApplicationResponse
 )
 def update_application(
-    application_id: int,
     updated_data: ApplicationUpdate,
+    application_id: int = Path(
+        ge=1,
+        le=2147483647
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -379,12 +668,11 @@ def update_application(
     ).with_for_update().first()
 
     if not application:
+
         raise HTTPException(
             status_code=404,
             detail="Application not found"
         )
-
-    # Store previous values before updating
 
     old_status = application.status
 
@@ -392,15 +680,15 @@ def update_application(
         application.interview_date
     )
 
-    payload = updated_data.model_dump()
+    payload = validate_application_payload(
+        updated_data.model_dump()
+    )
 
     payload["status"] = updated_data.status.value
 
     payload["interview_date"] = normalize_datetime(
         updated_data.interview_date
     )
-
-    # Detect changes in normal application fields
 
     changed_fields = []
 
@@ -409,6 +697,7 @@ def update_application(
         if key not in ["status", "interview_date"]:
 
             if getattr(application, key) != value:
+
                 changed_fields.append(key)
 
     new_status = payload["status"]
@@ -417,9 +706,8 @@ def update_application(
 
     try:
 
-        # Update application fields
-
         for key, value in payload.items():
+
             setattr(application, key, value)
 
         # Record status changes
@@ -438,9 +726,12 @@ def update_application(
                 new_status=new_status
             )
 
-        # Record newly scheduled interview
+        # Record scheduled interview
 
-        if old_interview_date is None and new_interview_date is not None:
+        if (
+            old_interview_date is None
+            and new_interview_date is not None
+        ):
 
             log_activity(
                 db=db,
@@ -454,7 +745,10 @@ def update_application(
 
         # Record cancelled interview
 
-        elif old_interview_date is not None and new_interview_date is None:
+        elif (
+            old_interview_date is not None
+            and new_interview_date is None
+        ):
 
             log_activity(
                 db=db,
@@ -486,7 +780,7 @@ def update_application(
                 )
             )
 
-        # Record changes to other application details
+        # Record other application changes
 
         if changed_fields:
 
@@ -508,6 +802,70 @@ def update_application(
         db.commit()
 
     except Exception:
+
+        db.rollback()
+        raise
+
+    db.refresh(application)
+
+    return application
+
+
+# ==========================================
+# UPDATE APPLICATION STATUS ONLY
+# ==========================================
+
+@app.patch(
+    "/applications/{application_id}/status",
+    response_model=ApplicationResponse
+)
+def update_application_status(
+    updated_data: ApplicationStatusUpdate,
+    application_id: int = Path(
+        ge=1,
+        le=2147483647
+    ),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    application = db.query(JobApplication).filter(
+        JobApplication.id == application_id,
+        JobApplication.user_id == current_user.id
+    ).with_for_update().first()
+
+    if not application:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Application not found"
+        )
+
+    old_status = application.status
+    new_status = updated_data.status.value
+
+    try:
+
+        if old_status != new_status:
+
+            application.status = new_status
+
+            log_activity(
+                db=db,
+                application=application,
+                action=ActivityAction.STATUS_CHANGED,
+                description=(
+                    f"Application status changed from "
+                    f"{old_status} to {new_status}."
+                ),
+                old_status=old_status,
+                new_status=new_status
+            )
+
+        db.commit()
+
+    except Exception:
+
         db.rollback()
         raise
 
@@ -525,7 +883,10 @@ def update_application(
     status_code=204
 )
 def delete_application(
-    application_id: int,
+    application_id: int = Path(
+        ge=1,
+        le=2147483647
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -536,14 +897,13 @@ def delete_application(
     ).with_for_update().first()
 
     if not application:
+
         raise HTTPException(
             status_code=404,
             detail="Application not found"
         )
 
     try:
-
-        # Record deletion before removing application
 
         activity = log_activity(
             db=db,
@@ -557,8 +917,6 @@ def delete_application(
             old_status=application.status
         )
 
-        # Preserve deletion history independently
-
         activity.application_id = None
 
         db.flush()
@@ -568,6 +926,7 @@ def delete_application(
         db.commit()
 
     except Exception:
+
         db.rollback()
         raise
 
@@ -583,8 +942,15 @@ def delete_application(
     response_model=list[ActivityResponse]
 )
 def get_activities(
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    limit: int = Query(
+        default=20,
+        ge=1,
+        le=100
+    ),
+    offset: int = Query(
+        default=0,
+        ge=0
+    ),
     action: ActivityAction | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
@@ -593,8 +959,6 @@ def get_activities(
     query = db.query(ActivityLog).filter(
         ActivityLog.user_id == current_user.id
     )
-
-    # Optional activity type filter
 
     if action:
 
@@ -637,6 +1001,7 @@ def get_dashboard(
     counts = dict(results)
 
     total = sum(counts.values())
+
     offers = counts.get("Offer", 0)
 
     success_rate = round(

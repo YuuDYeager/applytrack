@@ -14,6 +14,24 @@ A full-stack job application management platform that helps job seekers organize
 - **Backend API:** [ApplyTrack API](https://applytrack-api-mh4o.onrender.com/)
 - **API Documentation:** [Swagger UI](https://applytrack-api-mh4o.onrender.com/docs)
 
+## Application Screenshots
+
+### Dashboard
+
+![Dashboard](screenshots/dashboard.png)
+
+### Kanban Board
+
+![Kanban Board](screenshots/kanban.png)
+
+### Application Management
+
+![Applications](screenshots/applications.png)
+
+### Login Page
+
+![Login](screenshots/login.png)
+
 > The backend is hosted on Render's free tier. The initial request may take 50 seconds or longer due to cold starts.
 
 ## Overview
